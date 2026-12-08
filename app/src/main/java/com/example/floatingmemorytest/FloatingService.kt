@@ -51,6 +51,11 @@ class FloatingService : Service() {
     private var rows: List<ResultRow> = emptyList()
     private var selectedAddress: Long? = null
 
+    // Type of the current result list. MemorySearch() refines existing hits
+    // instead of rescanning, so refining under a different type would
+    // (silently) intersect the old list with an unrelated byte pattern.
+    private var lastSearchTypeOrdinal: Int = -1
+
     private val handler = Handler(Looper.getMainLooper())
     private var polling = false
     private var wasBusy = false
@@ -251,6 +256,25 @@ class FloatingService : Service() {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
 
+        typeSpinner.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    if (lastSearchTypeOrdinal != -1 && position != lastSearchTypeOrdinal) {
+                        progressTextView?.text =
+                            "Type changed — tap New Search. Refine only works with " +
+                                ScanFormats.typeLabel(lastSearchTypeOrdinal) + "."
+                    }
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) {
+                }
+            }
+
         fun typedValue(): String? {
             val value = inputValue.text.toString().trim()
             if (value.isEmpty()) {
@@ -275,14 +299,57 @@ class FloatingService : Service() {
             refreshResults()
         }
 
+        // Fresh scan: MemorySearch() refines when results already exist, so
+        // clear first to make this button independent of any previous search
+        // (including searches under a different type).
         panel.findViewById<Button>(R.id.btnSearch).setOnClickListener {
             val value = typedValue() ?: return@setOnClickListener
             try {
+                if (NativeBridge.nativeIsBusy()) {
+                    toast("Wait for the current job to finish")
+                    return@setOnClickListener
+                }
                 NativeBridge.nativeSetRange(rangeSpinner.selectedItemPosition)
+                NativeBridge.nativeClear()
+                rows = emptyList()
                 selectedAddress = null
+                lastSearchTypeOrdinal = typeSpinner.selectedItemPosition
                 updateSelectedLabel()
-                NativeBridge.nativeSearch(value, typeSpinner.selectedItemPosition)
-                progressTextView?.text = "Searching…"
+                resultList.adapter = ResultAdapter(rows)
+                resultCountView?.text = "Results: 0"
+                NativeBridge.nativeSearch(value, lastSearchTypeOrdinal)
+                progressTextView?.text = "New search…"
+                startPolling()
+            } catch (error: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
+        // Narrow the current list. Only meaningful with the same type as the
+        // search that produced the list (and a changed value, e.g. after
+        // adjusting a test value in the main UI).
+        panel.findViewById<Button>(R.id.btnRefine).setOnClickListener {
+            val value = typedValue() ?: return@setOnClickListener
+            try {
+                if (NativeBridge.nativeIsBusy()) {
+                    toast("Wait for the current job to finish")
+                    return@setOnClickListener
+                }
+                if (NativeBridge.nativeResultCount() == 0) {
+                    toast("Nothing to refine yet — tap New Search first")
+                    return@setOnClickListener
+                }
+                val type = typeSpinner.selectedItemPosition
+                if (lastSearchTypeOrdinal != -1 && type != lastSearchTypeOrdinal) {
+                    toast(
+                        "Type changed: Refine would filter the " +
+                            "${ScanFormats.typeLabel(lastSearchTypeOrdinal)} list. " +
+                            "Tap New Search for ${ScanFormats.typeLabel(type)}."
+                    )
+                    return@setOnClickListener
+                }
+                NativeBridge.nativeSearch(value, type)
+                progressTextView?.text = "Refining…"
                 startPolling()
             } catch (error: UnsatisfiedLinkError) {
                 toast("Native library unavailable")
@@ -300,6 +367,7 @@ class FloatingService : Service() {
             updateSelectedLabel()
             resultList.adapter = ResultAdapter(rows)
             resultCountView?.text = "Results: 0"
+            lastSearchTypeOrdinal = -1
             progressTextView?.text = "Cleared"
             refreshLiveValues()
         }

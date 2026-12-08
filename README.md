@@ -15,7 +15,9 @@ testing only.
   `TYPE_APPLICATION_OVERLAY`. Drag it anywhere; tap it to open the panel.
 - **Floating panel** with live test values, value/type/offset/range controls,
   search progress, and a results list.
-  - `Search / Narrow` — first call scans, later calls filter (`MemorySearch`)
+  - `New Search` — always a fresh full scan (clears previous results first)
+  - `Refine` — narrows the current list (`MemorySearch` on existing hits);
+    only valid under the same type that produced the list
   - `Filter @Offset` — keeps results whose `address + offset` holds the value
   - `Write Selected` — edits one result (`WriteValues`)
   - `Write All @Offset` — writes every result (`MemoryWrite`)
@@ -42,7 +44,9 @@ testing only.
    the −/+ buttons). Note the **Coins** value and the **test block address**.
 3. Tap **START FLOATING MENU** and grant “Display over other apps” if asked.
 4. Tap the **SCAN** bubble, enter the coins value, keep type `DWORD`,
-   range `ALL memory`, and tap **Search / Narrow**.
+   range `ALL memory`, and tap **New Search**. (To narrow that list later —
+   e.g. after changing a value in the main UI — use **Refine** with the same
+   type; switching type requires a **New Search**.)
 5. Tap the result whose address matches the test block address. Change the
    value and tap **Write Selected**.
 6. Go back to the app and tap **Refresh** — Coins has changed.

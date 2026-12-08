@@ -370,7 +370,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingMultiplier="1.35"
-                android:text="1. Semua angka mulai dari 100. Naik/turunkan bebas pakai tombol -/+ di atas (tanpa batas).\n2. Catat Coins, lalu start floating menu dan izinkan overlay kalau diminta.\n3. Tap bubble SCAN, isi value coins, tipe DWORD, Search.\n4. Tap hasil yang alamatnya sama dengan test block, ganti value-nya, lalu Write Selected.\n5. Kembali ke sini dan tap Refresh — coins berubah."
+                android:text="1. Semua angka mulai dari 100. Naik/turunkan bebas pakai tombol -/+ di atas (tanpa batas).\n2. Catat Coins, lalu start floating menu dan izinkan overlay kalau diminta.\n3. Tap bubble SCAN, isi value coins, tipe DWORD, New Search. (Refine = menyaring hasil yang ada, hanya untuk tipe yang sama.)\n4. Tap hasil yang alamatnya sama dengan test block, ganti value-nya, lalu Write Selected.\n5. Kembali ke sini dan tap Refresh — coins berubah."
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
         </LinearLayout>
