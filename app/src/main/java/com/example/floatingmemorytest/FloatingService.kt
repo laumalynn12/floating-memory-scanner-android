@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.AdapterView
@@ -124,8 +125,8 @@ class FloatingService : Service() {
         if (bubbleAttached) return
         val view = LayoutInflater.from(this).inflate(R.layout.floating_bubble, null)
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(68),
+            dp(68),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -136,6 +137,7 @@ class FloatingService : Service() {
         }
         bubbleView = view
         bubbleParams = params
+        view.isClickable = true
         attachDrag(view, view, params) { showPanel() }
         try {
             windowManager.addView(view, params)
@@ -438,6 +440,9 @@ class FloatingService : Service() {
         var downParamX = 0
         var downParamY = 0
         var moved = false
+        // 8 raw px was far below the platform touch slop, so ordinary taps
+        // registered as drags and ACTION_UP never fired the tap action.
+        val touchSlop = ViewConfiguration.get(touchView.context).scaledTouchSlop
 
         touchView.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -452,7 +457,7 @@ class FloatingService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
-                    if (!moved && (abs(dx) > 8 || abs(dy) > 8)) moved = true
+                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) moved = true
                     if (moved) {
                         params.x = downParamX + dx.roundToInt()
                         params.y = downParamY + dy.roundToInt()
