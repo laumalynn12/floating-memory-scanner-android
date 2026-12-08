@@ -171,12 +171,17 @@ class FloatingService : Service() {
                 width,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                // SOFT_INPUT_ADJUST_RESIZE is 0x10 — as a *flag* that is
+                // FLAG_NOT_TOUCHABLE, which made every touch fall through
+                // the panel to the activity underneath. Flags must be 0;
+                // the soft-input mode belongs in softInputMode below.
+                0,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 x = dp(12)
                 y = dp(56)
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             }
             panelView = view
             panelParams = params
