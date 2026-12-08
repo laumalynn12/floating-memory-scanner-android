@@ -159,7 +159,7 @@ bool Matches(RegionType want, RegionType t) {
     return want == t;
 }
 
-std::vector<Region> LoadRegions(RegionType want) {
+std::vector<Region> LoadAllRegions() {
     std::vector<Region> out;
     FILE* f = fopen("/proc/self/maps", "re");
     if (!f) return out;
@@ -183,9 +183,17 @@ std::vector<Region> LoadRegions(RegionType want) {
         prevData = t == C_DATA;
         prevEnd = end;
 
-        if (Matches(want, t)) out.push_back({start, end, t});
+        out.push_back({start, end, t});
     }
     fclose(f);
+    return out;
+}
+
+std::vector<Region> LoadRegions(RegionType want) {
+    std::vector<Region> out;
+    for (const Region& r : LoadAllRegions()) {
+        if (Matches(want, r.type)) out.push_back(r);
+    }
     return out;
 }
 
@@ -401,6 +409,13 @@ Maps_t* GetResult() {
         e.listStale = false;
     }
     return e.list;
+}
+
+RegionType GetRegionType(uintptr_t address) {
+    for (const Region& r : LoadAllRegions()) {
+        if (address >= r.start && address < r.end) return r.type;
+    }
+    return OTHER;
 }
 
 size_t GetResultCount() {

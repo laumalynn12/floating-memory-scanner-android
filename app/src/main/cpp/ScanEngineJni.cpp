@@ -312,6 +312,13 @@ Java_com_example_floatingmemorytest_NativeBridge_nativeSetRange(JNIEnv*, jclass,
     return static_cast<jint>(kFox::SetSearchRange(type));
 }
 
+JNIEXPORT jint JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeRegionOf(
+    JNIEnv*, jclass, jlong address) {
+    return static_cast<jint>(
+        kFox::GetRegionType(static_cast<uintptr_t>(address)));
+}
+
 JNIEXPORT void JNICALL
 Java_com_example_floatingmemorytest_NativeBridge_nativeSetMaxResult(JNIEnv*, jclass, jint max) {
     kFox::SetMaxResult(static_cast<int>(max));

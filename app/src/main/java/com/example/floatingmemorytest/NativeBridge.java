@@ -35,6 +35,7 @@ public final class NativeBridge {
     public static native long[] nativeResultAddresses();
     public static native int[] nativeResultTypes();
     public static native void nativeClear();
+    public static native int nativeRegionOf(long address);
     public static native int nativeSetRange(int regionOrdinal);
     public static native void nativeSetMaxResult(int max);
 }

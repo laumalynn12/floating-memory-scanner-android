@@ -452,11 +452,14 @@ class FloatingService : Service() {
         val view = liveValuesView ?: return
         try {
             NativeBridge.nativeInitTest()
+            val blockAddress = NativeBridge.nativeGetTestAddress()
             view.text =
                 "Coins  ${NativeBridge.nativeGetCoins()}\n" +
                     "Health ${"%.4g".format(Locale.US, NativeBridge.nativeGetHealth())}\n" +
                     "Score  ${NativeBridge.nativeGetScore()}\n" +
-                    "Ratio  ${"%.10g".format(Locale.US, NativeBridge.nativeGetRatio())}"
+                    "Ratio  ${"%.10g".format(Locale.US, NativeBridge.nativeGetRatio())}\n" +
+                    "Block  ${ScanFormats.formatAddress(blockAddress)} · " +
+                    ScanFormats.regionLabel(NativeBridge.nativeRegionOf(blockAddress))
         } catch (_: UnsatisfiedLinkError) {
             view.text = "Native library unavailable"
         }
@@ -474,7 +477,8 @@ class FloatingService : Service() {
                 ResultRow(
                     address = addresses[index],
                     typeOrdinal = ordinal,
-                    value = NativeBridge.nativeReadAt(addresses[index], ordinal) ?: ""
+                    value = NativeBridge.nativeReadAt(addresses[index], ordinal) ?: "",
+                    regionOrdinal = NativeBridge.nativeRegionOf(addresses[index])
                 )
             }
             listView.adapter = ResultAdapter(rows)
@@ -566,7 +570,8 @@ class FloatingService : Service() {
     private data class ResultRow(
         val address: Long,
         val typeOrdinal: Int,
-        val value: String
+        val value: String,
+        val regionOrdinal: Int
     )
 
     private inner class ResultAdapter(
@@ -591,6 +596,8 @@ class FloatingService : Service() {
             view.findViewById<TextView>(R.id.resultValue).text = row.value
             view.findViewById<TextView>(R.id.resultType).text =
                 ScanFormats.typeLabel(row.typeOrdinal)
+            view.findViewById<TextView>(R.id.resultRegion).text =
+                "Region: ${ScanFormats.regionLabel(row.regionOrdinal)}"
             return view
         }
     }

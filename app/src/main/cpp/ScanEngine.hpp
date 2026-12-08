@@ -56,6 +56,9 @@ const char* GetPackageName();
 // The list stays valid until the next GetResult() or ClearResult() call.
 Maps_t* GetResult();
 size_t GetResultCount();
+
+// Region the address currently belongs to (OTHER when unmapped).
+RegionType GetRegionType(uintptr_t address);
 void ClearResult();
 void SetMaxResult(int max_result);
 

@@ -106,8 +106,10 @@ class MainActivity : Activity() {
             healthText.text = "%.4g".format(Locale.US, NativeBridge.nativeGetHealth())
             scoreText.text = NativeBridge.nativeGetScore().toString()
             ratioText.text = "%.10g".format(Locale.US, NativeBridge.nativeGetRatio())
+            val blockAddress = NativeBridge.nativeGetTestAddress()
             addressText.text =
-                "test block: ${ScanFormats.formatAddress(NativeBridge.nativeGetTestAddress())}"
+                "test block: ${ScanFormats.formatAddress(blockAddress)} · " +
+                    ScanFormats.regionLabel(NativeBridge.nativeRegionOf(blockAddress))
         } catch (error: UnsatisfiedLinkError) {
             coinsText.text = "native lib unavailable"
             addressText.text = error.message ?: "UnsatisfiedLinkError"

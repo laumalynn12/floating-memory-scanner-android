@@ -28,7 +28,12 @@ testing only.
   The main screen shows the block address so you can confirm you picked the
   right result, and its −/+ buttons adjust each value by 1 with no clamping
   (values can go below zero or arbitrarily high; only the underlying type
-  width limits them). Displayed values are selectable text.
+  width limits them). Displayed values are selectable text. Every result row
+  shows the region its address belongs to (from `/proc/self/maps`), and the
+  main screen/panel label the test block with its region too. The block is a
+  `malloc` allocation, so on Android it lands in the allocator heap region
+  (`C_ALLOC`) — picking the `ANONYMOUS` range alone will not find it, while
+  `ALL` does.
 - The floating panel is compact: at most 320dp wide (84% of the screen) with
   a 340dp-tall scroll area.
 - Types: `BYTE`, `WORD`, `DWORD`, `FLOAT`, `QWORD`, `DOUBLE`.
