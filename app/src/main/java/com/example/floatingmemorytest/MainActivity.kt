@@ -30,12 +30,38 @@ class MainActivity : Activity() {
         addressText = findViewById(R.id.testAddress)
         statusText = findViewById(R.id.serviceStatus)
 
-        findViewById<Button>(R.id.btnAddCoins).setOnClickListener {
-            runNative { NativeBridge.nativeAddCoins(100) }
+        // Free +/- controls: adjusted by 1, deliberately unclamped so values
+        // can go below zero or far above their starting point.
+        findViewById<Button>(R.id.btnCoinsMinus).setOnClickListener {
+            runNative { NativeBridge.nativeAddCoins(-1) }
             refreshValues()
         }
-        findViewById<Button>(R.id.btnHeal).setOnClickListener {
-            runNative { NativeBridge.nativeSetHealth(100f) }
+        findViewById<Button>(R.id.btnCoinsPlus).setOnClickListener {
+            runNative { NativeBridge.nativeAddCoins(1) }
+            refreshValues()
+        }
+        findViewById<Button>(R.id.btnHealthMinus).setOnClickListener {
+            runNative { NativeBridge.nativeSetHealth(NativeBridge.nativeGetHealth() - 1f) }
+            refreshValues()
+        }
+        findViewById<Button>(R.id.btnHealthPlus).setOnClickListener {
+            runNative { NativeBridge.nativeSetHealth(NativeBridge.nativeGetHealth() + 1f) }
+            refreshValues()
+        }
+        findViewById<Button>(R.id.btnScoreMinus).setOnClickListener {
+            runNative { NativeBridge.nativeSetScore(NativeBridge.nativeGetScore() - 1L) }
+            refreshValues()
+        }
+        findViewById<Button>(R.id.btnScorePlus).setOnClickListener {
+            runNative { NativeBridge.nativeSetScore(NativeBridge.nativeGetScore() + 1L) }
+            refreshValues()
+        }
+        findViewById<Button>(R.id.btnRatioMinus).setOnClickListener {
+            runNative { NativeBridge.nativeSetRatio(NativeBridge.nativeGetRatio() - 1.0) }
+            refreshValues()
+        }
+        findViewById<Button>(R.id.btnRatioPlus).setOnClickListener {
+            runNative { NativeBridge.nativeSetRatio(NativeBridge.nativeGetRatio() + 1.0) }
             refreshValues()
         }
         findViewById<Button>(R.id.btnRefresh).setOnClickListener { refreshValues() }

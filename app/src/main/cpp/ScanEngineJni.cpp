@@ -29,12 +29,12 @@ TestData* EnsureTest() {
     auto* raw = static_cast<TestData*>(malloc(sizeof(TestData)));
     if (raw == nullptr) return nullptr;
     memset(raw, 0, sizeof(TestData));
-    raw->coins = 987654321;
-    raw->health = 98.765f;
-    raw->score = 1234567890123LL;
-    raw->ratio = 2.718281828459045;
-    raw->level = 24242;
-    raw->lives = 222;
+    raw->coins = 100;
+    raw->health = 100.0f;
+    raw->score = 100;
+    raw->ratio = 100.0;
+    raw->level = 100;
+    raw->lives = 100;
     g_test = raw;
     return g_test;
 }

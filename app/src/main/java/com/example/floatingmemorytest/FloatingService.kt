@@ -166,7 +166,10 @@ class FloatingService : Service() {
 
         if (panelView == null) {
             val view = LayoutInflater.from(this).inflate(R.layout.floating_panel, null)
-            val width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
+            val width = minOf(
+                (resources.displayMetrics.widthPixels * 0.84f).toInt(),
+                dp(320)
+            )
             val params = WindowManager.LayoutParams(
                 width,
                 WindowManager.LayoutParams.WRAP_CONTENT,

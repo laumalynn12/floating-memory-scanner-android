@@ -7,7 +7,7 @@ class ScanFormatsTest {
     @Test
     fun formatAddress_padsAndUppercasesHex() {
         assertEquals("0x000000FF", ScanFormats.formatAddress(0xFF))
-        assertEquals("0x3ADE68B1", ScanFormats.formatAddress(987654321L))
+        assertEquals("0x00000064", ScanFormats.formatAddress(100L))
     }
 
     @Test

@@ -21,10 +21,14 @@ testing only.
   - `Write All @Offset` — writes every result (`MemoryWrite`)
   - `Clear` — cancels and clears results
 - **Deterministic native test block** in the app's own heap
-  (`ScanEngineJni.cpp`): Coins `987654321` (DWORD), Health `98.765` (FLOAT),
-  Score `1234567890123` (QWORD), Ratio `2.718281828459045` (DOUBLE),
-  Level `24242` (WORD), Lives `222` (BYTE). The main screen shows the block
-  address so you can confirm you picked the right result.
+  (`ScanEngineJni.cpp`): every field starts at `100` — Coins (DWORD),
+  Health (FLOAT), Score (QWORD), Ratio (DOUBLE), Level (WORD), Lives (BYTE).
+  The main screen shows the block address so you can confirm you picked the
+  right result, and its −/+ buttons adjust each value by 1 with no clamping
+  (values can go below zero or arbitrarily high; only the underlying type
+  width limits them). Displayed values are selectable text.
+- The floating panel is compact: at most 320dp wide (84% of the screen) with
+  a 340dp-tall scroll area.
 - Types: `BYTE`, `WORD`, `DWORD`, `FLOAT`, `QWORD`, `DOUBLE`.
 - Ranges: `ALL`, `JAVA_HEAP`, `C_HEAP`, `C_ALLOC`, `C_DATA`, `C_BSS`,
   `ANONYMOUS`, `JAVA`, `STACK`, `ASHMEM`, `CODE_APP`, `CODE_SYS`, and more.
@@ -34,7 +38,8 @@ testing only.
 ## Try it
 
 1. Install the debug APK from the GitHub Actions artifact (see below).
-2. Open the app and note the **Coins** value and the **test block address**.
+2. Open the app: every number starts at `100` (adjust any of them freely with
+   the −/+ buttons). Note the **Coins** value and the **test block address**.
 3. Tap **START FLOATING MENU** and grant “Display over other apps” if asked.
 4. Tap the **SCAN** bubble, enter the coins value, keep type `DWORD`,
    range `ALL memory`, and tap **Search / Narrow**.
@@ -74,9 +79,10 @@ build-tools 35.0.0, NDK 26.1.10909125 and CMake 3.22.1, then:
 
 - Min SDK 26, target/compile SDK 35, Java 17, Kotlin 2.0.21, AGP 8.7.3,
   Gradle 8.9. No AndroidX dependencies — the UI uses platform views.
-- Search is exact-value and type-aligned. BYTE/WORD values can produce many
-  incidental matches elsewhere in memory; the unique DWORD/FLOAT/QWORD test
-  values are the reliable demo path (and tapping the known test-block address
-  identifies the real one).
+- Search is exact-value and type-aligned. Every test field starts at the
+  common value `100`, so a first scan can return many incidental matches.
+  Narrow it down the usual way: change a value in the main UI (or write one
+  result), then search again — `MemorySearch` filters the previous results.
+  Tapping the known test-block address also identifies the real result.
 - Engine attribution is preserved in `ScanEngine.hpp`
   (“Memory Tools Internal by foxcheatsid@gmail.com”, 2023).

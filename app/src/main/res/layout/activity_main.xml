@@ -41,7 +41,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:lineSpacingMultiplier="1.25"
-                android:text="Buka floating panel, cari value test di bawah ini, lalu edit hasilnya. Semua terjadi di memori aplikasi ini sendiri — aman buat latihan."
+                android:text="Buka floating panel, cari value test di bawah ini, lalu edit hasilnya. Semua angka mulai dari 100 dan bebas ditambah/dikurangi dari sini. Semua terjadi di memori aplikasi ini sendiri — aman buat latihan."
                 android:textColor="@color/muted"
                 android:textSize="14sp" />
 
@@ -81,7 +81,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Nilai awalnya sengaja dibuat unik supaya gampang ketemu saat discan."
+                android:text="Semua angka mulai dari 100 dan bisa ditambah/dikurangi bebas pakai tombol -/+ (tanpa batas). Tekan lama teksnya untuk select."
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
 
@@ -104,9 +104,32 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="—"
+                    android:text="100"
                     android:textColor="@color/ink"
+                    android:textIsSelectable="true"
                     android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnCoinsMinus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="-"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnCoinsPlus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="+"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -129,9 +152,32 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="—"
+                    android:text="100"
                     android:textColor="@color/ink"
+                    android:textIsSelectable="true"
                     android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnHealthMinus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="-"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnHealthPlus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="+"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -154,9 +200,32 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="—"
+                    android:text="100"
                     android:textColor="@color/ink"
+                    android:textIsSelectable="true"
                     android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnScoreMinus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="-"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnScorePlus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="+"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -179,9 +248,32 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="—"
+                    android:text="100"
                     android:textColor="@color/ink"
+                    android:textIsSelectable="true"
                     android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnRatioMinus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="-"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnRatioPlus"
+                    android:layout_width="44dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_secondary"
+                    android:text="+"
+                    android:textColor="@color/ink"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -193,46 +285,18 @@
                 android:fontFamily="monospace"
                 android:text="test block: —"
                 android:textColor="@color/muted"
+                android:textIsSelectable="true"
                 android:textSize="11sp" />
 
-            <LinearLayout
+            <Button
+                android:id="@+id/btnRefresh"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="48dp"
                 android:layout_marginTop="14dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnAddCoins"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_primary"
-                    android:text="+100 Coins"
-                    android:textColor="@android:color/white"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnHeal"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="10dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_secondary"
-                    android:text="Heal 100"
-                    android:textColor="@color/ink"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnRefresh"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="10dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_secondary"
-                    android:text="Refresh"
-                    android:textColor="@color/ink"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                android:background="@drawable/bg_secondary"
+                android:text="Refresh"
+                android:textColor="@color/ink"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout
@@ -306,7 +370,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingMultiplier="1.35"
-                android:text="1. Catat Coins di atas (awal: 987654321).\n2. Start floating menu, izinkan overlay kalau diminta.\n3. Tap bubble SCAN, isi value coins, tipe DWORD, Search.\n4. Tap hasil yang alamatnya sama dengan test block, ganti value-nya, lalu Write Selected.\n5. Kembali ke sini dan tap Refresh — coins berubah."
+                android:text="1. Semua angka mulai dari 100. Naik/turunkan bebas pakai tombol -/+ di atas (tanpa batas).\n2. Catat Coins, lalu start floating menu dan izinkan overlay kalau diminta.\n3. Tap bubble SCAN, isi value coins, tipe DWORD, Search.\n4. Tap hasil yang alamatnya sama dengan test block, ganti value-nya, lalu Write Selected.\n5. Kembali ke sini dan tap Refresh — coins berubah."
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
         </LinearLayout>
