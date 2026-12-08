@@ -28,7 +28,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-class FloatingService : Service() {
+class FloatingService : Service(), NativeBridge.ProgressListener {
 
     private lateinit var windowManager: WindowManager
 
@@ -45,11 +45,14 @@ class FloatingService : Service() {
     private var progressBarView: ProgressBar? = null
     private var progressTextView: TextView? = null
     private var resultCountView: TextView? = null
+    private var statsTextView: TextView? = null
+    private var freezeInfoView: TextView? = null
     private var selectedView: TextView? = null
     private var resultListView: ListView? = null
 
     private var rows: List<ResultRow> = emptyList()
     private var selectedAddress: Long? = null
+    private var rowSelectHandler: ((ResultRow) -> Unit)? = null
 
     // Type of the current result list. MemorySearch() refines existing hits
     // instead of rescanning, so refining under a different type would
@@ -59,6 +62,30 @@ class FloatingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var polling = false
     private var wasBusy = false
+    private var callbackRegistered = false
+
+    // Called on the engine worker thread by the native callback.
+    override fun onProgress(progress: Float, busy: Boolean) {
+        handler.post {
+            progressBarView?.visibility = if (busy) View.VISIBLE else View.GONE
+            progressBarView?.progress =
+                (progress * 100).roundToInt().coerceIn(0, 100)
+            if (busy) {
+                wasBusy = true
+                progressTextView?.text =
+                    "Working… ${(progress * 100).roundToInt().coerceIn(0, 100)}%"
+            } else {
+                polling = false
+                if (wasBusy) {
+                    wasBusy = false
+                    refreshResults()
+                    refreshLiveValues()
+                } else {
+                    progressTextView?.text = "Ready"
+                }
+            }
+        }
+    }
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -101,6 +128,12 @@ class FloatingService : Service() {
         } catch (_: UnsatisfiedLinkError) {
             // The panel will surface this when used; keep the bubble alive.
         }
+        try {
+            NativeBridge.nativeSetProgressCallback(this)
+            callbackRegistered = true
+        } catch (_: UnsatisfiedLinkError) {
+            callbackRegistered = false
+        }
         showBubble()
     }
 
@@ -112,6 +145,11 @@ class FloatingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        try {
+            NativeBridge.nativeSetProgressCallback(null)
+        } catch (_: UnsatisfiedLinkError) {
+        }
+        callbackRegistered = false
         handler.removeCallbacks(pollRunnable)
         polling = false
         try {
@@ -232,12 +270,16 @@ class FloatingService : Service() {
         val inputOffset = panel.findViewById<EditText>(R.id.inputOffset)
         val typeSpinner = panel.findViewById<Spinner>(R.id.spinnerType)
         val rangeSpinner = panel.findViewById<Spinner>(R.id.spinnerRange)
+        val compareSpinner = panel.findViewById<Spinner>(R.id.spinnerCompare)
+        val inputMax = panel.findViewById<EditText>(R.id.inputMax)
         val resultList = panel.findViewById<ListView>(R.id.resultList)
 
         liveValuesView = panel.findViewById(R.id.panelValues)
         progressBarView = panel.findViewById(R.id.progressBar)
         progressTextView = panel.findViewById(R.id.progressText)
         resultCountView = panel.findViewById(R.id.resultCount)
+        statsTextView = panel.findViewById(R.id.statsText)
+        freezeInfoView = panel.findViewById(R.id.freezeInfo)
         selectedView = panel.findViewById(R.id.selectedAddress)
         resultListView = resultList
 
@@ -252,6 +294,13 @@ class FloatingService : Service() {
             this,
             android.R.layout.simple_spinner_item,
             ScanFormats.REGION_LABELS
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        compareSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            ScanFormats.COMPARE_LABELS
         ).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
@@ -291,6 +340,16 @@ class FloatingService : Service() {
             if (parsed == null) toast("Offset must be a whole number")
             return parsed
         }
+
+        fun updateFreezeInfo() {
+            val count = try {
+                NativeBridge.nativeFrozenCount()
+            } catch (_: UnsatisfiedLinkError) {
+                0
+            }
+            freezeInfoView?.text = "Frozen: $count"
+        }
+        updateFreezeInfo()
 
         panel.findViewById<Button>(R.id.btnMinimize).setOnClickListener { hidePanelToBubble() }
         panel.findViewById<Button>(R.id.btnClosePanel).setOnClickListener { stopSelf() }
@@ -356,6 +415,73 @@ class FloatingService : Service() {
             }
         }
 
+        panel.findViewById<Button>(R.id.btnCompare).setOnClickListener {
+            try {
+                if (NativeBridge.nativeIsBusy()) {
+                    toast("Wait for the current job to finish")
+                    return@setOnClickListener
+                }
+                val type = typeSpinner.selectedItemPosition
+                val mode = compareSpinner.selectedItemPosition
+                val hasResults = NativeBridge.nativeResultCount() > 0
+                val typeMismatch =
+                    hasResults && lastSearchTypeOrdinal != -1 &&
+                        type != lastSearchTypeOrdinal
+
+                if (mode <= 2) {
+                    val minValue = typedValue() ?: return@setOnClickListener
+                    val maxText = inputMax.text.toString().trim()
+                    if (mode == 0 && maxText.isEmpty()) {
+                        toast("Enter Max for Between")
+                        return@setOnClickListener
+                    }
+                    if (typeMismatch) {
+                        toast(
+                            "Type changed: tap New Search for " +
+                                ScanFormats.typeLabel(type)
+                        )
+                        return@setOnClickListener
+                    }
+                    if (!hasResults) {
+                        NativeBridge.nativeSetRange(rangeSpinner.selectedItemPosition)
+                        lastSearchTypeOrdinal = type
+                        progressTextView?.text = "Range search…"
+                    } else {
+                        progressTextView?.text = "Range filter…"
+                    }
+                    NativeBridge.nativeSearchRange(
+                        minValue,
+                        maxText.ifEmpty { "0" },
+                        type,
+                        mode
+                    )
+                } else {
+                    if (!hasResults) {
+                        toast("Nothing to compare yet — New Search first")
+                        return@setOnClickListener
+                    }
+                    if (typeMismatch) {
+                        toast(
+                            "Type changed: compare uses the " +
+                                ScanFormats.typeLabel(lastSearchTypeOrdinal) +
+                                " list. Tap New Search for " +
+                                ScanFormats.typeLabel(type) + "."
+                        )
+                        return@setOnClickListener
+                    }
+                    var delta = "0"
+                    if (mode >= 7) {
+                        delta = typedValue() ?: return@setOnClickListener
+                    }
+                    NativeBridge.nativeCompare(mode - 3, delta, type)
+                    progressTextView?.text = "Comparing…"
+                }
+                startPolling()
+            } catch (error: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
         panel.findViewById<Button>(R.id.btnClear).setOnClickListener {
             try {
                 NativeBridge.nativeCancel()
@@ -397,6 +523,51 @@ class FloatingService : Service() {
             }
         }
 
+        panel.findViewById<Button>(R.id.btnFreezeSelected).setOnClickListener {
+            val address = selectedAddress
+            if (address == null) {
+                toast("Tap a result first")
+                return@setOnClickListener
+            }
+            val value = typedValue() ?: return@setOnClickListener
+            try {
+                NativeBridge.nativeFreeze(
+                    address,
+                    value,
+                    typeSpinner.selectedItemPosition
+                )
+                updateFreezeInfo()
+                toast("Frozen $value @ ${ScanFormats.formatAddress(address)}")
+            } catch (_: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
+        panel.findViewById<Button>(R.id.btnUnfreezeSelected).setOnClickListener {
+            val address = selectedAddress
+            if (address == null) {
+                toast("Tap a result first")
+                return@setOnClickListener
+            }
+            try {
+                NativeBridge.nativeUnfreeze(address)
+                updateFreezeInfo()
+                toast("Unfroze ${ScanFormats.formatAddress(address)}")
+            } catch (_: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
+        panel.findViewById<Button>(R.id.btnClearFreeze).setOnClickListener {
+            try {
+                NativeBridge.nativeClearFreeze()
+                updateFreezeInfo()
+                toast("All frozen values cleared")
+            } catch (_: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
         panel.findViewById<Button>(R.id.btnOffsetFilter).setOnClickListener {
             val value = typedValue() ?: return@setOnClickListener
             val offset = parsedOffset() ?: return@setOnClickListener
@@ -421,14 +592,20 @@ class FloatingService : Service() {
             }
         }
 
+        // Row roots are clickable and report through this handler (see
+        // ResultAdapter); the ListView item-click below is a fallback.
+        rowSelectHandler = { row ->
+            selectedAddress = row.address
+            inputValue.setText(row.value)
+            inputValue.setSelection(inputValue.text.length)
+            typeSpinner.setSelection(row.typeOrdinal, false)
+            updateSelectedLabel()
+        }
+
         resultList.onItemClickListener =
             AdapterView.OnItemClickListener { _, _, position, _ ->
                 val row = rows.getOrNull(position) ?: return@OnItemClickListener
-                selectedAddress = row.address
-                inputValue.setText(row.value)
-                inputValue.setSelection(inputValue.text.length)
-                typeSpinner.setSelection(row.typeOrdinal, false)
-                updateSelectedLabel()
+                rowSelectHandler?.invoke(row)
             }
     }
 
@@ -442,7 +619,9 @@ class FloatingService : Service() {
         }
         progressBarView?.visibility = View.VISIBLE
         progressBarView?.progress = 0
-        if (!polling) {
+        // With the native callback registered, onProgress() drives the UI;
+        // polling remains only as a fallback if registration failed.
+        if (!callbackRegistered && !polling) {
             polling = true
             handler.post(pollRunnable)
         }
@@ -468,18 +647,22 @@ class FloatingService : Service() {
     private fun refreshResults() {
         val listView = resultListView ?: return
         try {
-            val addresses = NativeBridge.nativeResultAddresses()
-            val types = NativeBridge.nativeResultTypes()
             val count = NativeBridge.nativeResultCount()
+            val lines = NativeBridge.nativeResultSnapshotLines()
 
-            rows = addresses.indices.take(MAX_DISPLAYED).map { index ->
-                val ordinal = types.getOrElse(index) { 0 }
-                ResultRow(
-                    address = addresses[index],
-                    typeOrdinal = ordinal,
-                    value = NativeBridge.nativeReadAt(addresses[index], ordinal) ?: "",
-                    regionOrdinal = NativeBridge.nativeRegionOf(addresses[index])
-                )
+            rows = lines.mapNotNull { line ->
+                val parts = line.split("|")
+                val address = parts.getOrNull(0)?.toLongOrNull()
+                if (parts.size < 5 || address == null) {
+                    null
+                } else {
+                    ResultRow(
+                        address = address,
+                        typeOrdinal = parts.getOrNull(2)?.toIntOrNull() ?: 0,
+                        value = parts.getOrNull(4) ?: "",
+                        regionOrdinal = parts.getOrNull(3)?.toIntOrNull() ?: 0
+                    )
+                }
             }
             listView.adapter = ResultAdapter(rows)
             resultCountView?.text =
@@ -488,7 +671,13 @@ class FloatingService : Service() {
                 } else {
                     "Results: $count"
                 }
-            if (!polling) {
+            statsTextView?.text = NativeBridge.nativeStatsLine() ?: ""
+            val busyNow = try {
+                NativeBridge.nativeIsBusy()
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            }
+            if (!busyNow) {
                 progressTextView?.text =
                     if (count == 0) "Ready" else "Done — $count result(s)"
             }
@@ -598,6 +787,10 @@ class FloatingService : Service() {
                 ScanFormats.typeLabel(row.typeOrdinal)
             view.findViewById<TextView>(R.id.resultRegion).text =
                 "Region: ${ScanFormats.regionLabel(row.regionOrdinal)}"
+            // The root handles the tap so selection does not depend on the
+            // ListView's item-click (children used to swallow it).
+            view.isClickable = true
+            view.setOnClickListener { rowSelectHandler?.invoke(row) }
             return view
         }
     }

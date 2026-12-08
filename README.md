@@ -21,7 +21,17 @@ testing only.
   - `Filter @Offset` — keeps results whose `address + offset` holds the value
   - `Write Selected` — edits one result (`WriteValues`)
   - `Write All @Offset` — writes every result (`MemoryWrite`)
+  - `Apply Compare / Range` — `Between/Greater/Less` criteria, plus
+    `Changed/Unchanged/Increased/Decreased/Increased by/Decreased by`
+    against the value each hit held when found (`MemoryCompare`)
+  - `Freeze/Unfreeze` — a dedicated thread keeps rewriting a result's value
   - `Clear` — cancels and clears results
+- Scan stats under the result count (regions read/skipped, MB read/scanned,
+  matches, elapsed, worker threads). Scans run on a small worker pool, the
+  UI follows a native progress callback, and results are exposed as a
+  snapshot array (`GetResults`/`GetResultAt`) in addition to the legacy list.
+- Dark theme throughout (dim blue-grey surfaces so results stay readable
+  without glare).
 - **Deterministic native test block** in the app's own heap
   (`ScanEngineJni.cpp`): every field starts at `100` — Coins (DWORD),
   Health (FLOAT), Score (QWORD), Ratio (DOUBLE), Level (WORD), Lives (BYTE).

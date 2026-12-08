@@ -9,6 +9,11 @@ public final class NativeBridge {
     private NativeBridge() {
     }
 
+    /** Invoked on the engine worker thread; post to a Handler before touching views. */
+    public interface ProgressListener {
+        void onProgress(float progress, boolean busy);
+    }
+
     // --- deterministic test block living in this app's own heap ---
     public static native void nativeInitTest();
     public static native int nativeGetCoins();
@@ -26,6 +31,16 @@ public final class NativeBridge {
     public static native void nativeSearch(String value, int typeOrdinal);
     public static native void nativeOffset(String value, long offset, int typeOrdinal);
     public static native void nativeWrite(String value, long offset, int typeOrdinal);
+    public static native void nativeSearchRange(String minValue, String maxValue, int typeOrdinal, int rangeOp);
+    public static native void nativeCompare(int compareOp, String value, int typeOrdinal);
+    public static native void nativeFreeze(long address, String value, int typeOrdinal);
+    public static native void nativeUnfreeze(long address);
+    public static native void nativeClearFreeze();
+    public static native int nativeFrozenCount();
+    public static native String nativeStatsLine();
+    /** First 200 results as "address|end|type|region|value" lines. */
+    public static native String[] nativeResultSnapshotLines();
+    public static native void nativeSetProgressCallback(ProgressListener listener);
     public static native String nativeWriteAt(long address, String value, int typeOrdinal);
     public static native String nativeReadAt(long address, int typeOrdinal);
     public static native boolean nativeIsBusy();

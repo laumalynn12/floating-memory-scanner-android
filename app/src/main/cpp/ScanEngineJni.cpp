@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -84,13 +85,7 @@ bool ParseValue(const std::string& text, Type type, uint8_t* out) {
     return end != text.c_str();
 }
 
-std::string FormatAt(uintptr_t address, Type type) {
-    uint8_t bytes[8] = {};
-    const size_t size = SizeOf(type);
-    if (kFox::ReadValues(address, bytes, static_cast<ssize_t>(size)) !=
-        static_cast<long>(size)) {
-        return "<unreadable>";
-    }
+std::string FormatBytes(const uint8_t* bytes, Type type) {
     char buf[64];
     switch (type) {
         case TYPE_BYTE: {
@@ -134,15 +129,52 @@ std::string FormatAt(uintptr_t address, Type type) {
     return buf;
 }
 
+std::string FormatAt(uintptr_t address, Type type) {
+    uint8_t bytes[8] = {};
+    const size_t size = SizeOf(type);
+    if (kFox::ReadValues(address, bytes, static_cast<ssize_t>(size)) !=
+        static_cast<long>(size)) {
+        return "<unreadable>";
+    }
+    return FormatBytes(bytes, type);
+}
+
 Type ToType(jint ordinal) {
     const int value = static_cast<int>(ordinal);
     if (value < 0 || value > 5) return TYPE_DWORD;
     return static_cast<Type>(value);
 }
 
+JavaVM* g_vm = nullptr;
+jobject g_progressListener = nullptr;
+jmethodID g_progressMethod = nullptr;
+
+void InvokeProgress(float progress, bool busy) {
+    if (g_vm == nullptr || g_progressListener == nullptr ||
+        g_progressMethod == nullptr) {
+        return;
+    }
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+        attached = true;
+    }
+    env->CallVoidMethod(g_progressListener, g_progressMethod,
+                        static_cast<jfloat>(progress),
+                        busy ? JNI_TRUE : JNI_FALSE);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attached) g_vm->DetachCurrentThread();
+}
+
 }  // namespace
 
 extern "C" {
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+    g_vm = vm;
+    return JNI_VERSION_1_6;
+}
 
 JNIEXPORT void JNICALL
 Java_com_example_floatingmemorytest_NativeBridge_nativeInitTest(JNIEnv*, jclass) {
@@ -322,6 +354,134 @@ Java_com_example_floatingmemorytest_NativeBridge_nativeRegionOf(
 JNIEXPORT void JNICALL
 Java_com_example_floatingmemorytest_NativeBridge_nativeSetMaxResult(JNIEnv*, jclass, jint max) {
     kFox::SetMaxResult(static_cast<int>(max));
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeSearchRange(
+    JNIEnv* env, jclass, jstring minValue, jstring maxValue, jint type,
+    jint rangeOp) {
+    EnsureTest();
+    const int op = static_cast<int>(rangeOp);
+    if (op < 0 || op > 2) return;
+    const std::string lo = ToString(env, minValue);
+    std::string hi = ToString(env, maxValue);
+    if (lo.empty()) return;
+    if (hi.empty()) hi = "0";
+    kFox::MemorySearchRange(lo.c_str(), hi.c_str(), ToType(type),
+                            static_cast<RangeOp>(op));
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeCompare(
+    JNIEnv* env, jclass, jint compareOp, jstring value, jint type) {
+    const int op = static_cast<int>(compareOp);
+    if (op < 0 || op > 5) return;
+    const std::string text = ToString(env, value);
+    kFox::MemoryCompare(static_cast<CompareOp>(op),
+                        text.empty() ? "0" : text.c_str(), ToType(type));
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeFreeze(
+    JNIEnv* env, jclass, jlong address, jstring value, jint type) {
+    const std::string text = ToString(env, value);
+    if (!text.empty()) {
+        kFox::FreezeValue(static_cast<uintptr_t>(address), text.c_str(),
+                          ToType(type));
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeUnfreeze(
+    JNIEnv*, jclass, jlong address) {
+    kFox::UnfreezeValue(static_cast<uintptr_t>(address));
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeClearFreeze(JNIEnv*, jclass) {
+    kFox::ClearFrozenValues();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeFrozenCount(JNIEnv*, jclass) {
+    return static_cast<jint>(kFox::GetFrozenCount());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeStatsLine(JNIEnv* env, jclass) {
+    ScanStats stats{};
+    if (!kFox::GetScanStats(&stats)) return env->NewStringUTF("");
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+             "regions %zu/%zu (skipped %zu) · read %.1f MB · scanned %.1f MB · "
+             "%zu matches · %llu ms · %zu thread(s)%s%s",
+             stats.regionsProcessed, stats.regionsTotal, stats.regionsSkipped,
+             static_cast<double>(stats.bytesRead) / 1048576.0,
+             static_cast<double>(stats.bytesScanned) / 1048576.0,
+             stats.matchesFound,
+             static_cast<unsigned long long>(stats.elapsedMs),
+             stats.workerCount,
+             stats.cancelled ? " · cancelled" : "",
+             stats.capReached ? " · cap reached" : "");
+    return env->NewStringUTF(buf);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeResultSnapshotLines(
+    JNIEnv* env, jclass) {
+    const size_t total = kFox::GetResultCount();
+    const size_t cap = std::min<size_t>(total, 200);
+    std::vector<ResultSnapshot> buffer(cap);
+    const size_t copied = kFox::GetResults(buffer.data(), cap);
+
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (stringClass == nullptr) return nullptr;
+    jobjectArray out = env->NewObjectArray(static_cast<jsize>(copied),
+                                           stringClass, nullptr);
+    if (out == nullptr) return nullptr;
+    for (size_t i = 0; i < copied; ++i) {
+        const ResultSnapshot& snap = buffer[i];
+        char line[256];
+        snprintf(line, sizeof(line), "%lld|%lld|%d|%d|%s",
+                 static_cast<long long>(snap.address),
+                 static_cast<long long>(snap.end),
+                 static_cast<int>(snap.type),
+                 static_cast<int>(snap.region),
+                 FormatBytes(snap.value, snap.type).c_str());
+        jstring value = env->NewStringUTF(line);
+        env->SetObjectArrayElement(out, static_cast<jsize>(i), value);
+        env->DeleteLocalRef(value);
+    }
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_floatingmemorytest_NativeBridge_nativeSetProgressCallback(
+    JNIEnv* env, jclass, jobject listener) {
+    if (listener == nullptr) {
+        if (g_progressListener != nullptr) {
+            env->DeleteGlobalRef(g_progressListener);
+            g_progressListener = nullptr;
+            g_progressMethod = nullptr;
+        }
+        kFox::SetProgressCallback({});
+        return;
+    }
+    jclass cls = env->GetObjectClass(listener);
+    jmethodID method = env->GetMethodID(cls, "onProgress", "(FZ)V");
+    if (method == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return;
+    }
+    jobject global = env->NewGlobalRef(listener);
+    if (global == nullptr) return;
+    if (g_progressListener != nullptr) {
+        env->DeleteGlobalRef(g_progressListener);
+    }
+    g_progressListener = global;
+    g_progressMethod = method;
+    kFox::SetProgressCallback(
+        [](float progress, bool busy) { InvokeProgress(progress, busy); });
 }
 
 }  // extern "C"

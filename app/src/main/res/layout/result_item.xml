@@ -7,6 +7,8 @@
     android:layout_marginEnd="2dp"
     android:layout_marginBottom="3dp"
     android:background="@drawable/bg_result"
+    android:clickable="true"
+    android:focusable="false"
     android:orientation="vertical"
     android:paddingStart="12dp"
     android:paddingTop="8dp"
@@ -26,7 +28,7 @@
             android:fontFamily="monospace"
             android:text="0x00000000"
             android:textColor="@color/ink"
-            android:textIsSelectable="true"
+            android:textIsSelectable="false"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -39,7 +41,7 @@
             android:gravity="end"
             android:text="0"
             android:textColor="@color/ink"
-            android:textIsSelectable="true"
+            android:textIsSelectable="false"
             android:textSize="13sp" />
 
         <TextView
@@ -62,6 +64,6 @@
         android:fontFamily="monospace"
         android:text="Region: —"
         android:textColor="@color/muted"
-        android:textIsSelectable="true"
+        android:textIsSelectable="false"
         android:textSize="11sp" />
 </LinearLayout>
