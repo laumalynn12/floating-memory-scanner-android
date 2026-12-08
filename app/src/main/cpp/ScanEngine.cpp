@@ -1,0 +1,484 @@
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include "ScanEngine.hpp"
+
+namespace {
+
+constexpr size_t kPage = 4096;
+constexpr size_t kChunk = 1 << 20;
+
+enum class Mode { Search, Offset, Write };
+
+struct Region {
+    uintptr_t start, end;
+    RegionType type;
+};
+
+struct Hit {
+    uintptr_t addr;
+    Type type;
+};
+
+struct Engine {
+    std::mutex mu;
+    std::vector<Hit> hits;
+    Maps_t* list = nullptr;
+    bool listStale = false;
+    size_t maxResult = 500000;
+    RegionType range = ALL;
+
+    std::atomic<bool> busy{false};
+    std::atomic<bool> cancel{false};
+    std::atomic<size_t> done{0};
+    std::atomic<size_t> total{0};
+
+    Mode mode = Mode::Search;
+    Type type = TYPE_DWORD;
+    size_t size = 4;
+    long offset = 0;
+    uint8_t pat[8] = {};
+    uint8_t buf[kChunk];
+};
+
+// Never destroyed, so a detached worker can't outlive it.
+Engine& E() {
+    static Engine* engine = new Engine;
+    return *engine;
+}
+
+size_t TypeSize(Type t) {
+    switch (t) {
+        case TYPE_BYTE:   return 1;
+        case TYPE_WORD:   return 2;
+        case TYPE_DWORD:
+        case TYPE_FLOAT:  return 4;
+        case TYPE_QWORD:
+        case TYPE_DOUBLE: return 8;
+    }
+    return 4;
+}
+
+bool ParseValue(const char* s, Type t, uint8_t* out) {
+    if (!s || !*s) return false;
+    char* end = nullptr;
+    memset(out, 0, 8);
+    switch (t) {
+        case TYPE_FLOAT: {
+            float v = strtof(s, &end);
+            memcpy(out, &v, sizeof(v));
+            break;
+        }
+        case TYPE_DOUBLE: {
+            double v = strtod(s, &end);
+            memcpy(out, &v, sizeof(v));
+            break;
+        }
+        default: {
+            long long v = strtoll(s, &end, 10);
+            memcpy(out, &v, TypeSize(t));
+            break;
+        }
+    }
+    return end != s;
+}
+
+int MemFd() {
+    static const int fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
+    return fd;
+}
+
+ssize_t ReadMem(uintptr_t addr, void* dst, size_t n) {
+    return pread64(MemFd(), dst, n, static_cast<off64_t>(addr));
+}
+
+ssize_t WriteMem(uintptr_t addr, const void* src, size_t n) {
+    return pwrite64(MemFd(), src, n, static_cast<off64_t>(addr));
+}
+
+bool StartsWith(const std::string& s, const char* prefix) {
+    return s.compare(0, strlen(prefix), prefix) == 0;
+}
+
+bool EndsWith(const std::string& s, const char* suffix) {
+    const size_t n = strlen(suffix);
+    return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
+
+RegionType Classify(const std::string& p, const char* perms, bool afterData) {
+    const bool readable = perms[0] == 'r';
+    const bool writable = perms[1] == 'w';
+    const bool executable = perms[2] == 'x';
+    auto has = [&p](const char* s) { return p.find(s) != std::string::npos; };
+
+    if (!readable || has("[vvar") || has("[vsyscall") || has("[vectors") || has("[uprobes"))
+        return BAD;
+    if (has("[stack")) return STACK;
+    if (has("[heap]")) return C_HEAP;
+    if (has("PPSSPP") || has("ppsspp")) return PPSSPP;
+
+    if (has("/dev/kgsl") || has("/dev/mali") || has("/dev/dri") ||
+        has("/dev/nvhost") || has("/dev/pvr"))
+        return VIDEO;
+
+    if (has("dalvik-") && !has("dalvik-cache")) return JAVA_HEAP;
+    if (has("jit-cache") || has("jit-zygote")) return OTHER;
+    if (has("/dev/ashmem") || has("/memfd:")) return ASHMEM;
+    if (StartsWith(p, "/dev/")) return BAD;
+
+    if (has("libc_malloc") || has("scudo") || has("GWP-ASan")) return C_ALLOC;
+    if (has(".bss") || has("[anon:bss")) return C_BSS;
+
+    if (StartsWith(p, "/")) {
+        if (EndsWith(p, ".oat") || EndsWith(p, ".odex") || EndsWith(p, ".vdex") ||
+            EndsWith(p, ".art") || EndsWith(p, ".jar") || EndsWith(p, ".dex") ||
+            EndsWith(p, ".apk"))
+            return JAVA;
+        if (executable) return StartsWith(p, "/data/") ? CODE_APP : CODE_SYS;
+        return writable ? C_DATA : OTHER;
+    }
+
+    if (p.empty() && writable && afterData) return C_BSS;
+    return ANONYMOUS;
+}
+
+bool Matches(RegionType want, RegionType t) {
+    if (t == BAD) return want == BAD;
+    if (want == ALL) return t != VIDEO;
+    return want == t;
+}
+
+std::vector<Region> LoadRegions(RegionType want) {
+    std::vector<Region> out;
+    FILE* f = fopen("/proc/self/maps", "re");
+    if (!f) return out;
+
+    char line[1024];
+    uintptr_t prevEnd = 0;
+    bool prevData = false;
+
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long long s = 0, e = 0;
+        char perms[8] = {};
+        int n = -1;
+        if (sscanf(line, "%llx-%llx %7s %*s %*s %*s %n", &s, &e, perms, &n) < 3) continue;
+
+        std::string path = n > 0 ? line + n : "";
+        while (!path.empty() && (path.back() == '\n' || path.back() == ' ')) path.pop_back();
+
+        const uintptr_t start = static_cast<uintptr_t>(s);
+        const uintptr_t end = static_cast<uintptr_t>(e);
+        const RegionType t = Classify(path, perms, prevData && start == prevEnd);
+        prevData = t == C_DATA;
+        prevEnd = end;
+
+        if (Matches(want, t)) out.push_back({start, end, t});
+    }
+    fclose(f);
+    return out;
+}
+
+std::vector<Hit> Snapshot(Engine& e) {
+    std::lock_guard<std::mutex> lk(e.mu);
+    return e.hits;
+}
+
+// A cancelled job leaves the previous results untouched.
+void Commit(Engine& e, std::vector<Hit>&& found) {
+    if (e.cancel) return;
+    std::lock_guard<std::mutex> lk(e.mu);
+    if (found.size() > e.maxResult) found.resize(e.maxResult);
+    e.hits.swap(found);
+    e.listStale = true;
+}
+
+// Compares raw bytes, so NaN and -0.0 behave like any other pattern.
+template <typename T>
+void ScanAs(const Engine& e, size_t n, uintptr_t base, size_t cap, std::vector<Hit>& out) {
+    T want;
+    memcpy(&want, e.pat, sizeof(T));
+
+    const uintptr_t selfBegin = reinterpret_cast<uintptr_t>(&e);
+    const uintptr_t selfEnd = selfBegin + sizeof(Engine);
+
+    for (size_t i = 0; i + sizeof(T) <= n; i += sizeof(T)) {
+        T v;
+        memcpy(&v, e.buf + i, sizeof(T));
+        if (v != want) continue;
+
+        const uintptr_t addr = base + i;
+        if (addr >= selfBegin && addr < selfEnd) continue;
+
+        out.push_back({addr, e.type});
+        if (out.size() >= cap) return;
+    }
+}
+
+void ScanBuffer(const Engine& e, size_t n, uintptr_t base, size_t cap, std::vector<Hit>& out) {
+    switch (e.size) {
+        case 1:  ScanAs<uint8_t>(e, n, base, cap, out); break;
+        case 2:  ScanAs<uint16_t>(e, n, base, cap, out); break;
+        case 4:  ScanAs<uint32_t>(e, n, base, cap, out); break;
+        default: ScanAs<uint64_t>(e, n, base, cap, out); break;
+    }
+}
+
+// Returns false when the scan was cancelled or the result cap was reached.
+bool ScanRegion(Engine& e, const Region& r, size_t cap, std::vector<Hit>& found) {
+    for (uintptr_t a = r.start; a < r.end;) {
+        if (e.cancel) return false;
+
+        const size_t want = static_cast<size_t>(std::min<uintptr_t>(kChunk, r.end - a));
+        const ssize_t got = ReadMem(a, e.buf, want);
+        size_t step = want;
+
+        if (got <= 0) {
+            step = kPage;
+        } else {
+            const size_t n = static_cast<size_t>(got);
+            ScanBuffer(e, n, a, cap, found);
+            if (found.size() >= cap) return false;
+            if (n < want) step = (n & ~(kPage - 1)) + kPage;
+        }
+
+        a += step;
+        e.done += step;
+    }
+    return true;
+}
+
+void RunScan(Engine& e) {
+    RegionType range;
+    size_t cap;
+    {
+        std::lock_guard<std::mutex> lk(e.mu);
+        range = e.range;
+        cap = e.maxResult;
+    }
+
+    const std::vector<Region> regions = LoadRegions(range);
+    size_t total = 0;
+    for (const Region& r : regions) total += r.end - r.start;
+    e.total = total;
+
+    std::vector<Hit> found;
+    for (const Region& r : regions) {
+        if (!ScanRegion(e, r, cap, found)) break;
+    }
+    Commit(e, std::move(found));
+}
+
+bool Equals(const Engine& e, uintptr_t addr) {
+    uint8_t cur[8];
+    return ReadMem(addr, cur, e.size) == static_cast<ssize_t>(e.size) &&
+           memcmp(cur, e.pat, e.size) == 0;
+}
+
+void RunFilter(Engine& e, uintptr_t offset, bool retype) {
+    const std::vector<Hit> src = Snapshot(e);
+    e.total = src.size();
+
+    std::vector<Hit> keep;
+    keep.reserve(src.size());
+
+    for (size_t i = 0; i < src.size(); ++i) {
+        if ((i & 0xFFF) == 0) {
+            if (e.cancel) return;
+            e.done = i;
+        }
+        Hit h = src[i];
+        if (!Equals(e, h.addr + offset)) continue;
+        if (retype) h.type = e.type;
+        keep.push_back(h);
+    }
+    Commit(e, std::move(keep));
+}
+
+void RunWrite(Engine& e, uintptr_t offset) {
+    const std::vector<Hit> src = Snapshot(e);
+    e.total = src.size();
+
+    for (size_t i = 0; i < src.size(); ++i) {
+        if ((i & 0xFFF) == 0) {
+            if (e.cancel) return;
+            e.done = i;
+        }
+        WriteMem(src[i].addr + offset, e.pat, e.size);
+    }
+}
+
+void Worker() {
+    Engine& e = E();
+    const uintptr_t offset = static_cast<uintptr_t>(e.offset);
+
+    switch (e.mode) {
+        case Mode::Search:
+            if (Snapshot(e).empty()) RunScan(e);
+            else RunFilter(e, 0, true);
+            break;
+        case Mode::Offset:
+            RunFilter(e, offset, false);
+            break;
+        case Mode::Write:
+            RunWrite(e, offset);
+            break;
+    }
+    e.busy = false;
+}
+
+void Begin(Mode mode, const char* value, Type type, long offset) {
+    Engine& e = E();
+    bool idle = false;
+    if (!e.busy.compare_exchange_strong(idle, true)) return;
+
+    if (!ParseValue(value, type, e.pat)) {
+        e.busy = false;
+        return;
+    }
+    e.mode = mode;
+    e.type = type;
+    e.size = TypeSize(type);
+    e.offset = offset;
+    e.cancel = false;
+    e.done = 0;
+    e.total = 0;
+    std::thread(Worker).detach();
+}
+
+void FreeList(Engine& e) {
+    while (e.list) {
+        Maps_t* next = e.list->next;
+        delete e.list;
+        e.list = next;
+    }
+}
+
+void BuildList(Engine& e) {
+    Maps_t* tail = nullptr;
+    for (const Hit& h : e.hits) {
+        Maps_t* node = new Maps_t{h.addr, h.addr + TypeSize(h.type), h.type, nullptr};
+        if (tail) tail->next = node;
+        else e.list = node;
+        tail = node;
+    }
+}
+
+}  // namespace
+
+namespace kFox {
+
+const char* GetPackageName() {
+    static char name[256];
+    name[0] = '\0';
+
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return name;
+    ssize_t n = read(fd, name, sizeof(name) - 1);
+    close(fd);
+
+    name[n > 0 ? n : 0] = '\0';
+    if (char* colon = strchr(name, ':')) *colon = '\0';
+    return name;
+}
+
+Maps_t* GetResult() {
+    Engine& e = E();
+    std::lock_guard<std::mutex> lk(e.mu);
+    if (e.listStale) {
+        FreeList(e);
+        BuildList(e);
+        e.listStale = false;
+    }
+    return e.list;
+}
+
+size_t GetResultCount() {
+    Engine& e = E();
+    std::lock_guard<std::mutex> lk(e.mu);
+    return e.hits.size();
+}
+
+void ClearResult() {
+    Cancel();
+    Wait();
+
+    Engine& e = E();
+    std::lock_guard<std::mutex> lk(e.mu);
+    FreeList(e);
+    e.hits.clear();
+    e.hits.shrink_to_fit();
+    e.listStale = false;
+}
+
+void SetMaxResult(int max_result) {
+    Engine& e = E();
+    std::lock_guard<std::mutex> lk(e.mu);
+    e.maxResult = max_result > 0 ? static_cast<size_t>(max_result) : 1;
+    if (e.hits.size() > e.maxResult) {
+        e.hits.resize(e.maxResult);
+        e.listStale = true;
+    }
+}
+
+int SetSearchRange(RegionType type) {
+    Engine& e = E();
+    {
+        std::lock_guard<std::mutex> lk(e.mu);
+        e.range = type;
+    }
+    return static_cast<int>(LoadRegions(type).size());
+}
+
+void MemorySearch(char* value, Type type) {
+    Begin(Mode::Search, value, type, 0);
+}
+
+void MemoryOffset(char* value, long int offset, Type type) {
+    Begin(Mode::Offset, value, type, offset);
+}
+
+void MemoryWrite(char* value, long int offset, Type type) {
+    Begin(Mode::Write, value, type, offset);
+}
+
+void WriteValues(uintptr_t address, void* value, ssize_t size) {
+    if (value && size > 0) WriteMem(address, value, static_cast<size_t>(size));
+}
+
+long ReadValues(uintptr_t address, void* buffer, ssize_t size) {
+    if (!buffer || size <= 0) return -1;
+    return static_cast<long>(ReadMem(address, buffer, static_cast<size_t>(size)));
+}
+
+bool IsBusy() {
+    return E().busy;
+}
+
+float GetProgress() {
+    Engine& e = E();
+    if (!e.busy) return 1.0f;
+    const size_t total = e.total;
+    if (total == 0) return 0.0f;
+    return std::min(1.0f, static_cast<float>(e.done.load()) / static_cast<float>(total));
+}
+
+void Cancel() {
+    E().cancel = true;
+}
+
+void Wait() {
+    while (E().busy) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+}  // namespace kFox

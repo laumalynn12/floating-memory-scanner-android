@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#0F172A</color>
+    <color name="muted">#64748B</color>
+    <color name="primary">#06B6D4</color>
+    <color name="violet">#8B5CF6</color>
+    <color name="surface_line">#E2E8F0</color>
+    <color name="surface_soft">#F8FAFC</color>
+    <color name="white">#FFFFFF</color>
+</resources>

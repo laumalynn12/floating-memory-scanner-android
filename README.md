@@ -1,0 +1,82 @@
+# Floating Memory Scanner — Android self-test
+
+An Android app that demonstrates the bundled native **ScanEngine** behind a
+draggable floating menu. It searches *its own process memory* for known test
+values, shows the results, and can edit them in place. Built for learning and
+testing only.
+
+> The engine reads `/proc/self/mem` and `/proc/self/maps`, so it only sees the
+> process it is loaded into. The floating overlay runs in this same app, which
+> is what makes the demo work. Use it on apps you own or have permission to test.
+
+## Features
+
+- **Floating bubble** (`SCAN`) built with `WindowManager` +
+  `TYPE_APPLICATION_OVERLAY`. Drag it anywhere; tap it to open the panel.
+- **Floating panel** with live test values, value/type/offset/range controls,
+  search progress, and a results list.
+  - `Search / Narrow` — first call scans, later calls filter (`MemorySearch`)
+  - `Filter @Offset` — keeps results whose `address + offset` holds the value
+  - `Write Selected` — edits one result (`WriteValues`)
+  - `Write All @Offset` — writes every result (`MemoryWrite`)
+  - `Clear` — cancels and clears results
+- **Deterministic native test block** in the app's own heap
+  (`ScanEngineJni.cpp`): Coins `987654321` (DWORD), Health `98.765` (FLOAT),
+  Score `1234567890123` (QWORD), Ratio `2.718281828459045` (DOUBLE),
+  Level `24242` (WORD), Lives `222` (BYTE). The main screen shows the block
+  address so you can confirm you picked the right result.
+- Types: `BYTE`, `WORD`, `DWORD`, `FLOAT`, `QWORD`, `DOUBLE`.
+- Ranges: `ALL`, `JAVA_HEAP`, `C_HEAP`, `C_ALLOC`, `C_DATA`, `C_BSS`,
+  `ANONYMOUS`, `JAVA`, `STACK`, `ASHMEM`, `CODE_APP`, `CODE_SYS`, and more.
+- Background scanning with `IsBusy()` / `GetProgress()` polling, a 200-row
+  display cap, and a JUnit unit test for the label/address formatting.
+
+## Try it
+
+1. Install the debug APK from the GitHub Actions artifact (see below).
+2. Open the app and note the **Coins** value and the **test block address**.
+3. Tap **START FLOATING MENU** and grant “Display over other apps” if asked.
+4. Tap the **SCAN** bubble, enter the coins value, keep type `DWORD`,
+   range `ALL memory`, and tap **Search / Narrow**.
+5. Tap the result whose address matches the test block address. Change the
+   value and tap **Write Selected**.
+6. Go back to the app and tap **Refresh** — Coins has changed.
+
+## Project layout
+
+```text
+app/src/main/java/com/example/floatingmemorytest/
+  MainActivity.kt      launcher screen: live values + start/stop overlay
+  FloatingService.kt   bubble + draggable panel, polling, results UI
+  NativeBridge.java    JNI surface (keep class/method names in sync with the .cpp)
+  ScanFormats.kt       address/type/region labels mirroring ScanEngine.hpp
+app/src/main/cpp/
+  ScanEngine.hpp/.cpp  the native scanner engine (kFox API)
+  ScanEngineJni.cpp    JNI bridge + heap test block
+  CMakeLists.txt       builds libscanengine.so (arm64-v8a, x86_64)
+.github/workflows/android.yml   CI: JDK 17 + Android SDK 35 + NDK 26.1
+```
+
+## Build
+
+Builds run on GitHub Actions — push to `main` (or run the workflow manually
+from the Actions tab) and download `app-debug-apk` from the build artifacts.
+No local JDK/Gradle is required to produce an APK.
+
+If you do build locally, you need JDK 17, Android SDK platform 35,
+build-tools 35.0.0, NDK 26.1.10909125 and CMake 3.22.1, then:
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+## Notes
+
+- Min SDK 26, target/compile SDK 35, Java 17, Kotlin 2.0.21, AGP 8.7.3,
+  Gradle 8.9. No AndroidX dependencies — the UI uses platform views.
+- Search is exact-value and type-aligned. BYTE/WORD values can produce many
+  incidental matches elsewhere in memory; the unique DWORD/FLOAT/QWORD test
+  values are the reliable demo path (and tapping the known test-block address
+  identifies the real one).
+- Engine attribution is preserved in `ScanEngine.hpp`
+  (“Memory Tools Internal by foxcheatsid@gmail.com”, 2023).

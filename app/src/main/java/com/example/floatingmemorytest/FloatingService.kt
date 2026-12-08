@@ -1,0 +1,524 @@
+package com.example.floatingmemorytest
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.BaseAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ListView
+import android.widget.ProgressBar
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+class FloatingService : Service() {
+
+    private lateinit var windowManager: WindowManager
+
+    private var bubbleView: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var bubbleAttached = false
+
+    private var panelView: View? = null
+    private var panelParams: WindowManager.LayoutParams? = null
+    private var panelAttached = false
+
+    // Panel views, wired up once when the panel is first created.
+    private var liveValuesView: TextView? = null
+    private var progressBarView: ProgressBar? = null
+    private var progressTextView: TextView? = null
+    private var resultCountView: TextView? = null
+    private var selectedView: TextView? = null
+    private var resultListView: ListView? = null
+
+    private var rows: List<ResultRow> = emptyList()
+    private var selectedAddress: Long? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var polling = false
+    private var wasBusy = false
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            val busy = try {
+                NativeBridge.nativeIsBusy()
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            }
+            val progress = try {
+                NativeBridge.nativeProgress()
+            } catch (_: UnsatisfiedLinkError) {
+                1f
+            }
+
+            progressBarView?.visibility = if (busy) View.VISIBLE else View.GONE
+            progressBarView?.progress = (progress * 100).roundToInt().coerceIn(0, 100)
+            if (busy) {
+                progressTextView?.text =
+                    "Working… ${(progress * 100).roundToInt().coerceIn(0, 100)}%"
+                handler.postDelayed(this, 120)
+            } else {
+                polling = false
+                if (wasBusy) {
+                    wasBusy = false
+                    refreshResults()
+                    refreshLiveValues()
+                } else {
+                    progressTextView?.text = "Ready"
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        try {
+            NativeBridge.nativeInitTest()
+        } catch (_: UnsatisfiedLinkError) {
+            // The panel will surface this when used; keep the bubble alive.
+        }
+        showBubble()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (bubbleView == null && panelView == null) showBubble()
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        handler.removeCallbacks(pollRunnable)
+        polling = false
+        try {
+            NativeBridge.nativeCancel()
+        } catch (_: UnsatisfiedLinkError) {
+        }
+        removePanel()
+        removeBubble()
+        isRunning = false
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- bubble
+
+    private fun showBubble() {
+        if (bubbleAttached) return
+        val view = LayoutInflater.from(this).inflate(R.layout.floating_bubble, null)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(20)
+            y = dp(220)
+        }
+        bubbleView = view
+        bubbleParams = params
+        attachDrag(view, view, params) { showPanel() }
+        try {
+            windowManager.addView(view, params)
+            bubbleAttached = true
+        } catch (error: Exception) {
+            toast("Cannot show overlay: ${error.message}")
+        }
+    }
+
+    private fun removeBubble() {
+        val view = bubbleView ?: return
+        if (bubbleAttached) {
+            try {
+                windowManager.removeView(view)
+            } catch (_: Exception) {
+            }
+            bubbleAttached = false
+        }
+    }
+
+    // ----------------------------------------------------------------- panel
+
+    private fun showPanel() {
+        removeBubble()
+        if (panelAttached) return
+
+        if (panelView == null) {
+            val view = LayoutInflater.from(this).inflate(R.layout.floating_panel, null)
+            val width = (resources.displayMetrics.widthPixels * 0.94f).toInt()
+            val params = WindowManager.LayoutParams(
+                width,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = dp(12)
+                y = dp(56)
+            }
+            panelView = view
+            panelParams = params
+            setupPanel(view)
+        }
+
+        val view = panelView ?: return
+        val params = panelParams ?: return
+        attachDrag(view.findViewById<View>(R.id.panelHeader), view, params)
+        try {
+            windowManager.addView(view, params)
+            panelAttached = true
+        } catch (error: Exception) {
+            toast("Cannot show panel: ${error.message}")
+            showBubble()
+            return
+        }
+        refreshLiveValues()
+        refreshResults()
+    }
+
+    private fun removePanel() {
+        val view = panelView ?: return
+        if (panelAttached) {
+            try {
+                windowManager.removeView(view)
+            } catch (_: Exception) {
+            }
+            panelAttached = false
+        }
+    }
+
+    private fun hidePanelToBubble() {
+        removePanel()
+        showBubble()
+    }
+
+    private fun setupPanel(panel: View) {
+        val inputValue = panel.findViewById<EditText>(R.id.inputValue)
+        val inputOffset = panel.findViewById<EditText>(R.id.inputOffset)
+        val typeSpinner = panel.findViewById<Spinner>(R.id.spinnerType)
+        val rangeSpinner = panel.findViewById<Spinner>(R.id.spinnerRange)
+        val resultList = panel.findViewById<ListView>(R.id.resultList)
+
+        liveValuesView = panel.findViewById(R.id.panelValues)
+        progressBarView = panel.findViewById(R.id.progressBar)
+        progressTextView = panel.findViewById(R.id.progressText)
+        resultCountView = panel.findViewById(R.id.resultCount)
+        selectedView = panel.findViewById(R.id.selectedAddress)
+        resultListView = resultList
+
+        typeSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            ScanFormats.TYPE_LABELS
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        rangeSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            ScanFormats.REGION_LABELS
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+
+        fun typedValue(): String? {
+            val value = inputValue.text.toString().trim()
+            if (value.isEmpty()) {
+                toast("Enter a value first")
+                return null
+            }
+            return value
+        }
+
+        fun parsedOffset(): Long? {
+            val text = inputOffset.text.toString().trim()
+            if (text.isEmpty()) return 0L
+            val parsed = text.toLongOrNull()
+            if (parsed == null) toast("Offset must be a whole number")
+            return parsed
+        }
+
+        panel.findViewById<Button>(R.id.btnMinimize).setOnClickListener { hidePanelToBubble() }
+        panel.findViewById<Button>(R.id.btnClosePanel).setOnClickListener { stopSelf() }
+        panel.findViewById<Button>(R.id.btnRefreshValues).setOnClickListener {
+            refreshLiveValues()
+            refreshResults()
+        }
+
+        panel.findViewById<Button>(R.id.btnSearch).setOnClickListener {
+            val value = typedValue() ?: return@setOnClickListener
+            try {
+                NativeBridge.nativeSetRange(rangeSpinner.selectedItemPosition)
+                selectedAddress = null
+                updateSelectedLabel()
+                NativeBridge.nativeSearch(value, typeSpinner.selectedItemPosition)
+                progressTextView?.text = "Searching…"
+                startPolling()
+            } catch (error: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
+        panel.findViewById<Button>(R.id.btnClear).setOnClickListener {
+            try {
+                NativeBridge.nativeCancel()
+                NativeBridge.nativeClear()
+            } catch (_: UnsatisfiedLinkError) {
+            }
+            rows = emptyList()
+            selectedAddress = null
+            updateSelectedLabel()
+            resultList.adapter = ResultAdapter(rows)
+            resultCountView?.text = "Results: 0"
+            progressTextView?.text = "Cleared"
+            refreshLiveValues()
+        }
+
+        panel.findViewById<Button>(R.id.btnWriteSelected).setOnClickListener {
+            val address = selectedAddress
+            if (address == null) {
+                toast("Tap a result first")
+                return@setOnClickListener
+            }
+            val value = typedValue() ?: return@setOnClickListener
+            try {
+                val result = NativeBridge.nativeWriteAt(
+                    address,
+                    value,
+                    typeSpinner.selectedItemPosition
+                )
+                if (result.isNullOrEmpty()) {
+                    toast("Invalid value for this type")
+                } else {
+                    toast("Wrote $result @ ${ScanFormats.formatAddress(address)}")
+                    refreshLiveValues()
+                    refreshResults()
+                }
+            } catch (_: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
+        panel.findViewById<Button>(R.id.btnOffsetFilter).setOnClickListener {
+            val value = typedValue() ?: return@setOnClickListener
+            val offset = parsedOffset() ?: return@setOnClickListener
+            try {
+                NativeBridge.nativeOffset(value, offset, typeSpinner.selectedItemPosition)
+                progressTextView?.text = "Filtering @ offset $offset…"
+                startPolling()
+            } catch (_: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
+        panel.findViewById<Button>(R.id.btnWriteAll).setOnClickListener {
+            val value = typedValue() ?: return@setOnClickListener
+            val offset = parsedOffset() ?: return@setOnClickListener
+            try {
+                NativeBridge.nativeWrite(value, offset, typeSpinner.selectedItemPosition)
+                progressTextView?.text = "Writing @ offset $offset…"
+                startPolling()
+            } catch (_: UnsatisfiedLinkError) {
+                toast("Native library unavailable")
+            }
+        }
+
+        resultList.onItemClickListener =
+            AdapterView.OnItemClickListener { _, _, position, _ ->
+                val row = rows.getOrNull(position) ?: return@OnItemClickListener
+                selectedAddress = row.address
+                inputValue.setText(row.value)
+                inputValue.setSelection(inputValue.text.length)
+                typeSpinner.setSelection(row.typeOrdinal, false)
+                updateSelectedLabel()
+            }
+    }
+
+    // ------------------------------------------------------------ engine calls
+
+    private fun startPolling() {
+        wasBusy = try {
+            NativeBridge.nativeIsBusy()
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+        progressBarView?.visibility = View.VISIBLE
+        progressBarView?.progress = 0
+        if (!polling) {
+            polling = true
+            handler.post(pollRunnable)
+        }
+    }
+
+    private fun refreshLiveValues() {
+        val view = liveValuesView ?: return
+        try {
+            NativeBridge.nativeInitTest()
+            view.text =
+                "Coins  ${NativeBridge.nativeGetCoins()}\n" +
+                    "Health ${"%.4g".format(Locale.US, NativeBridge.nativeGetHealth())}\n" +
+                    "Score  ${NativeBridge.nativeGetScore()}\n" +
+                    "Ratio  ${"%.10g".format(Locale.US, NativeBridge.nativeGetRatio())}"
+        } catch (_: UnsatisfiedLinkError) {
+            view.text = "Native library unavailable"
+        }
+    }
+
+    private fun refreshResults() {
+        val listView = resultListView ?: return
+        try {
+            val addresses = NativeBridge.nativeResultAddresses()
+            val types = NativeBridge.nativeResultTypes()
+            val count = NativeBridge.nativeResultCount()
+
+            rows = addresses.indices.take(MAX_DISPLAYED).map { index ->
+                val ordinal = types.getOrElse(index) { 0 }
+                ResultRow(
+                    address = addresses[index],
+                    typeOrdinal = ordinal,
+                    value = NativeBridge.nativeReadAt(addresses[index], ordinal) ?: ""
+                )
+            }
+            listView.adapter = ResultAdapter(rows)
+            resultCountView?.text =
+                if (count > MAX_DISPLAYED) {
+                    "Results: $count (showing first $MAX_DISPLAYED)"
+                } else {
+                    "Results: $count"
+                }
+            if (!polling) {
+                progressTextView?.text =
+                    if (count == 0) "Ready" else "Done — $count result(s)"
+            }
+        } catch (_: UnsatisfiedLinkError) {
+            resultCountView?.text = "Results unavailable"
+        }
+    }
+
+    private fun updateSelectedLabel() {
+        val address = selectedAddress
+        selectedView?.text =
+            if (address == null) {
+                "Tap a result to edit it. Nothing selected."
+            } else {
+                "Selected: ${ScanFormats.formatAddress(address)} — edit Value, then Write Selected."
+            }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun attachDrag(
+        touchView: View,
+        targetView: View,
+        params: WindowManager.LayoutParams,
+        onTap: (() -> Unit)? = null
+    ) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var downParamX = 0
+        var downParamY = 0
+        var moved = false
+
+        touchView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    downParamX = params.x
+                    downParamY = params.y
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!moved && (abs(dx) > 8 || abs(dy) > 8)) moved = true
+                    if (moved) {
+                        params.x = downParamX + dx.roundToInt()
+                        params.y = downParamY + dy.roundToInt()
+                        try {
+                            windowManager.updateViewLayout(targetView, params)
+                        } catch (_: Exception) {
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) onTap?.invoke()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    moved = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun toast(message: String) {
+        Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private data class ResultRow(
+        val address: Long,
+        val typeOrdinal: Int,
+        val value: String
+    )
+
+    private inner class ResultAdapter(
+        private val items: List<ResultRow>
+    ) : BaseAdapter() {
+        override fun getCount(): Int = items.size
+
+        override fun getItem(position: Int): ResultRow = items[position]
+
+        override fun getItemId(position: Int): Long = items[position].address
+
+        override fun getView(
+            position: Int,
+            convertView: View?,
+            parent: ViewGroup
+        ): View {
+            val view = convertView ?: LayoutInflater.from(parent.context)
+                .inflate(R.layout.result_item, parent, false)
+            val row = items[position]
+            view.findViewById<TextView>(R.id.resultAddress).text =
+                ScanFormats.formatAddress(row.address)
+            view.findViewById<TextView>(R.id.resultValue).text = row.value
+            view.findViewById<TextView>(R.id.resultType).text =
+                ScanFormats.typeLabel(row.typeOrdinal)
+            return view
+        }
+    }
+
+    companion object {
+        private const val MAX_DISPLAYED = 200
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+    }
+}
